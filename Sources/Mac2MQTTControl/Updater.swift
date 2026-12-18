@@ -113,6 +113,13 @@ enum Updater {
             }
         }
         _ = run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", newApp.path])
+        // Ist diese App mit dem Mac2MQTT-Zertifikat signiert, muss das Update dieselbe Signatur tragen.
+        if let requirement = designatedRequirement(of: Bundle.main.bundlePath), (requirement.contains("certificate leaf") || requirement.contains("certificate root")) {
+            let (code, out) = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=\(requirement)", newApp.path])
+            guard code == 0 else {
+                throw UpdateError.invalidBundle(tr("Signatur passt nicht zur installierten App", "signature does not match the installed app") + " (\(out.trimmingCharacters(in: .whitespacesAndNewlines)))")
+            }
+        }
 
         let target = Bundle.main.bundleURL.resolvingSymlinksInPath()
         guard fm.isWritableFile(atPath: target.deletingLastPathComponent().path) else {
@@ -145,6 +152,13 @@ enum Updater {
         guard submitCode == 0 else { throw UpdateError.installFailed("launchctl submit: \(submitOut)") }
         NSApp.terminate(nil)
     }
+}
+
+/// "designated => …" einer signierten Datei (nil, wenn nicht ermittelbar).
+func designatedRequirement(of path: String) -> String? {
+    let (code, out) = run("/usr/bin/codesign", ["-d", "-r-", path])
+    guard code == 0, let line = out.split(separator: "\n").first(where: { $0.hasPrefix("designated => ") }) else { return nil }
+    return String(line.dropFirst("designated => ".count))
 }
 
 /// Nach einem Update (oder wenn die App von Hand ersetzt wurde): Dienst und Helfer aus dem Bundle

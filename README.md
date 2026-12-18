@@ -108,7 +108,7 @@ intervals:
   mediaSeconds: 1
 ```
 
-The **MQTT password** is not stored in the file but in the login keychain (item “Mac2MQTT MQTT”, service `Mac2MQTT`, account `mqtt-password`). The menu bar app writes both for you. The item can be read by your user's processes without a prompt – otherwise `mac2mqttd` (ad-hoc signed only) would hang on a keychain prompt after every update that a background service cannot answer. A `password:` in the YAML still works (e.g. without the app); the app moves it to the keychain on its next launch.
+The **MQTT password** is not stored in the file but in the login keychain (item “Mac2MQTT MQTT”, service `Mac2MQTT`, account `mqtt-password`). The menu bar app writes both for you. The item can be read by your user's processes without a prompt, because the background service cannot answer a keychain dialog. A `password:` in the YAML still works (e.g. without the app); the app moves it to the keychain on its next launch.
 
 **Migration from older versions:** if an installation still lives in `~/mac2mqtt`, the app takes over its configuration on launch, moves the password to the keychain, installs the service in the new place, switches the LaunchAgent and restarts it. `mac2mqttd`, the helper and the old YAML in `~/mac2mqtt` are then deleted; other files there are kept.
 
@@ -124,7 +124,9 @@ cd mac2mqtt
 ./build-app.sh
 ```
 
-You then get `dist/Mac2MQTT.app` (Universal, ad-hoc signed) and `dist/Mac2MQTT.zip`. The version number comes from the `VERSION` file.
+You then get `dist/Mac2MQTT.app` (Universal) and `dist/Mac2MQTT.zip`. The version number comes from the `VERSION` file.
+
+**Signing:** releases are signed with a stable, self-signed certificate (“Mac2MQTT Code Signing”, no Apple developer account, not notarized). macOS therefore keeps the “Local Network” permission for `mac2mqttd` across updates, and the updater only installs updates signed with the same certificate. Your own builds without that certificate are ad-hoc signed; macOS then asks once for local network access after every new build.
 
 Releases are built by a **GitHub Action** (`.github/workflows/build.yml`): it builds every push and pull request as a check and attaches `Mac2MQTT.zip` to a published release (the tag must match `VERSION`). The built app is therefore no longer part of the repository.
 

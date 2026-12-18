@@ -135,10 +135,29 @@ VERSION="$(tr -d '[:space:]' < ./VERSION)"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${APP_DIR}/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "${APP_DIR}/Contents/Info.plist"
 
-# Ad-hoc signieren (Helfer, Dienst, dann die App), damit das Bundle konsistent ist
-codesign --force --sign - "${APP_DIR}/Contents/Resources/libMac2MQTTNowPlaying.dylib"
-codesign --force --sign - "${APP_DIR}/Contents/Resources/mac2mqttd"
-codesign --force --sign - "${APP_DIR}"
+# Signieren. Releases tragen ein gleichbleibendes, selbst signiertes Zertifikat ("Mac2MQTT Code Signing"):
+# macOS behält dadurch die Freigabe "Lokales Netzwerk" für mac2mqttd über Updates hinweg, und die
+# Update-Funktion akzeptiert nur Updates mit demselben Zertifikat. Ohne Zertifikat (z. B. Forks) ad-hoc.
+SIGN_ID="${MAC2MQTT_SIGN_IDENTITY:-Mac2MQTT Code Signing}"
+SIGN_KC="${MAC2MQTT_SIGN_KEYCHAIN:-$HOME/Library/Application Support/Mac2MQTT-Signing/signing.keychain-db}"
+SIGN_ARGS=(--sign -)
+if [ -f "${SIGN_KC}" ] && security find-certificate -c "${SIGN_ID}" "${SIGN_KC}" >/dev/null 2>&1; then
+  KC_PW="${MAC2MQTT_SIGN_KEYCHAIN_PASSWORD:-}"
+  [ -n "${KC_PW}" ] || KC_PW="$(cat "$(dirname "${SIGN_KC}")/keychain-password" 2>/dev/null || true)"
+  [ -n "${KC_PW}" ] && security unlock-keychain -p "${KC_PW}" "${SIGN_KC}"
+  SIGN_ARGS=(--sign "${SIGN_ID}" --keychain "${SIGN_KC}")
+  echo "Signing with: ${SIGN_ID}"
+elif [ "${MAC2MQTT_REQUIRE_SIGNING:-0}" = "1" ]; then
+  echo "ERROR: signing identity '${SIGN_ID}' not found" >&2
+  exit 1
+else
+  echo "Signing: ad-hoc (no '${SIGN_ID}' identity found)"
+fi
+codesign --force "${SIGN_ARGS[@]}" "${APP_DIR}/Contents/Resources/libMac2MQTTNowPlaying.dylib"
+codesign --force "${SIGN_ARGS[@]}" --identifier mac2mqttd "${APP_DIR}/Contents/Resources/mac2mqttd"
+codesign --force "${SIGN_ARGS[@]}" "${APP_DIR}"
+codesign --verify --strict "${APP_DIR}"
+echo "Designated requirement: $(codesign -d -r- "${APP_DIR}" 2>&1 | sed -n 's/^designated => //p')"
 for f in "${APP_DIR}/Contents/MacOS/mac2mqtt-ui" "${APP_DIR}/Contents/Resources/mac2mqttd" "${APP_DIR}/Contents/Resources/libMac2MQTTNowPlaying.dylib"; do
   echo "$(basename "$f"): $(lipo -archs "$f")"
 done

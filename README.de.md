@@ -71,7 +71,7 @@ intervals:
   mediaSeconds: 1
 ```
 
-Das **MQTT-Passwort** steht nicht in der Datei, sondern im Anmelde-Schlüsselbund (Eintrag „Mac2MQTT MQTT“, Dienst `Mac2MQTT`, Account `mqtt-password`). Die Menüleisten-App schreibt Datei und Schlüsselbund für dich. Der Eintrag ist für Programme des angemeldeten Benutzers ohne Nachfrage lesbar – sonst würde `mac2mqttd` (nur ad-hoc signiert) nach jedem Update an einer Schlüsselbund-Abfrage hängen, die ein Hintergrunddienst nicht beantworten kann. Ein `password:` in der YAML funktioniert weiterhin (z. B. ohne App), die App verschiebt es beim nächsten Start in den Schlüsselbund.
+Das **MQTT-Passwort** steht nicht in der Datei, sondern im Anmelde-Schlüsselbund (Eintrag „Mac2MQTT MQTT“, Dienst `Mac2MQTT`, Account `mqtt-password`). Die Menüleisten-App schreibt Datei und Schlüsselbund für dich. Der Eintrag ist für Programme des angemeldeten Benutzers ohne Nachfrage lesbar, weil der Hintergrunddienst keinen Schlüsselbund-Dialog beantworten kann. Ein `password:` in der YAML funktioniert weiterhin (z. B. ohne App), die App verschiebt es beim nächsten Start in den Schlüsselbund.
 
 **Umzug von älteren Versionen:** Liegt noch eine Installation in `~/mac2mqtt`, übernimmt die App beim Start die Konfiguration, verschiebt das Passwort in den Schlüsselbund, installiert den Dienst am neuen Ort, stellt den LaunchAgent um und startet ihn neu. Danach werden `mac2mqttd`, der Helfer und die alte YAML in `~/mac2mqtt` gelöscht; andere Dateien dort bleiben liegen.
 
@@ -123,7 +123,9 @@ cd mac2mqtt
 ./build-app.sh
 ```
 
-Danach liegen `dist/Mac2MQTT.app` (Universal, ad-hoc signiert) und `dist/Mac2MQTT.zip` bereit. Die Versionsnummer kommt aus der Datei `VERSION`.
+Danach liegen `dist/Mac2MQTT.app` (Universal) und `dist/Mac2MQTT.zip` bereit. Die Versionsnummer kommt aus der Datei `VERSION`.
+
+**Signatur:** Releases sind mit einem gleichbleibenden, selbst signierten Zertifikat („Mac2MQTT Code Signing“, kein Apple-Entwicklerkonto, nicht notariell beglaubigt) signiert. Dadurch behält macOS die Freigabe „Lokales Netzwerk“ für `mac2mqttd` über Updates hinweg, und die Update-Funktion installiert nur Updates mit demselben Zertifikat. Eigene Builds ohne dieses Zertifikat werden ad-hoc signiert; dann fragt macOS nach jedem neuen Build einmal nach dem lokalen Netzwerk.
 
 Releases baut eine **GitHub Action** (`.github/workflows/build.yml`): Sie baut bei jedem Push und Pull Request zur Kontrolle und hängt bei einem veröffentlichten Release `Mac2MQTT.zip` an (der Tag muss zu `VERSION` passen). Die fertige App liegt deshalb nicht mehr im Repo.
 

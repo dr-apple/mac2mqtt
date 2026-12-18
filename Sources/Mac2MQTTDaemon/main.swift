@@ -1218,7 +1218,7 @@ guard acquireSingleInstanceLock() else {
 
 do {
     let (config, path) = try loadConfig()
-    log(.info, "Configuration: \(path)")
+    log(.info, "Configuration: \(path), MQTT user: \(config.mqtt.username ?? "-"), password from \((config.mqtt.password?.isEmpty ?? true) ? "keychain" : "configuration file")")
     let daemon = Daemon(config: config)
     daemon.start()
     dispatchMain()

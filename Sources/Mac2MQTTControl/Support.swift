@@ -56,11 +56,10 @@ func run(_ command: String, _ args: [String], input: String? = nil) -> (Int32, S
 
 /// MQTT-Passwort im Anmelde-Schlüsselbund statt im Klartext in der YAML.
 ///
-/// Der Eintrag wird mit `security … -A` angelegt: Jedes Programm des angemeldeten Benutzers darf ihn
-/// ohne Nachfrage lesen. Das ist Absicht: mac2mqttd ist nur ad-hoc signiert, nach jedem Update ändert sich
-/// seine Signatur, und ein an die Binärdatei gebundener Eintrag würde dann eine Nachfrage auslösen, die
-/// ein LaunchAgent nicht beantworten kann. Das Passwort steht so trotzdem nicht mehr im Klartext auf der Platte
-/// und nicht in Backups der Konfigurationsdatei.
+/// Der Eintrag wird mit `security … -A` angelegt: Programme des angemeldeten Benutzers dürfen ihn ohne
+/// Nachfrage lesen. Der Hintergrunddienst liest ihn über /usr/bin/security und könnte einen Dialog nicht
+/// beantworten. Das Passwort steht so trotzdem nicht mehr im Klartext auf der Platte und nicht in Backups
+/// der Konfigurationsdatei.
 enum Keychain {
     static let service = "Mac2MQTT"
     static let account = "mqtt-password"
