@@ -4,7 +4,7 @@ mqtt:
   host: "127.0.0.1"
   port: 1883
   username: null
-  password: null
+  # password: lieber im Schlüsselbund (Mac2MQTT / mqtt-password) – siehe README
   useTLS: false
   keepAliveSeconds: 30
 

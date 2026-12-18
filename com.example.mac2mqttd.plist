@@ -7,19 +7,22 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/USERNAME/mac2mqtt/mac2mqttd</string>
+        <string>/Users/USERNAME/Library/Application Support/Mac2MQTT/mac2mqttd</string>
         <string>--config</string>
-        <string>/Users/USERNAME/mac2mqtt/mac2mqtt.yaml</string>
+        <string>/Users/USERNAME/Library/Application Support/Mac2MQTT/mac2mqtt.yaml</string>
     </array>
 
     <key>WorkingDirectory</key>
-    <string>/Users/USERNAME/mac2mqtt</string>
+    <string>/Users/USERNAME/Library/Application Support/Mac2MQTT</string>
 
     <key>RunAtLoad</key>
     <true/>
 
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
 
     <key>StandardOutPath</key>
     <string>/Users/USERNAME/Library/Logs/mac2mqttd.log</string>

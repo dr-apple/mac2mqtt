@@ -1,0 +1,6 @@
+.build/
+.swiftpm/
+dist/
+*.dSYM
+.DS_Store
+DerivedData/

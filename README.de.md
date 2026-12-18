@@ -2,14 +2,15 @@
 
 [English](README.md) · **Deutsch**
 
-<img src="dist/icon-1024.png" alt="Mac2MQTT App-Symbol" width="96" align="right">
+<img src="docs/images/icon-1024.png" alt="Mac2MQTT App-Symbol" width="96" align="right">
 
 ![mac2mqtt](docs/images/banner.svg)
 
 Modernisierte Swift-Version von [`mac2mqtt`](https://github.com/bessarabov/mac2mqtt) für aktuelle macOS-Versionen. Der Mac meldet seinen Zustand per MQTT und nimmt Befehle an – ideal für Home Assistant.
 
 - `mac2mqttd` = Dienst (MQTT + macOS-Steuerung)
-- `mac2mqtt-ui` = Menüleisten-App (Start/Stopp/Neustart, Einstellungen, Logs)
+- `mac2mqtt-ui` = Menüleisten-App (Start/Stopp/Neustart, Einstellungen, Logs, Updates)
+- Eine App für **Apple Silicon und Intel** (Universal), ab macOS 14
 
 ![So funktioniert's: Menüleisten-App → mac2mqttd → MQTT → Home Assistant](docs/images/how-it-works.svg)
 
@@ -21,10 +22,12 @@ Modernisierte Swift-Version von [`mac2mqtt`](https://github.com/bessarabov/mac2m
 
 ## Schnellstart
 
-1. Neueste Version unter [Releases](https://github.com/dr-apple/mac2mqtt/releases) laden oder selbst bauen (siehe unten) und `Mac2MQTT.app` nach „Programme“ ziehen.
-2. App starten → Menüleisten-Symbol → **Settings**: MQTT-Host, Benutzer, Passwort und Computername eintragen.
-3. **Start Service** – fertig. In MQTT erscheinen die Topics unter `mac2mqtt/<computerName>/…`.
+1. Neueste Version unter [Releases](https://github.com/dr-apple/mac2mqtt/releases) laden (`Mac2MQTT.zip`, läuft auf Apple Silicon und Intel) und `Mac2MQTT.app` nach „Programme“ ziehen.
+2. App starten – beim ersten Start öffnen sich die **Einstellungen**: MQTT-Host, Benutzer, Passwort und Computername eintragen, **Speichern**.
+3. Die App bietet an, den Dienst zu starten – **Dienst starten**, fertig. Klappt der Start nicht, zeigt sie die Fehlermeldung aus dem Log. In MQTT erscheinen die Topics unter `mac2mqtt/<computerName>/…`.
 4. In Home Assistant die Integration [Mac2MQTT für Home Assistant](https://github.com/dr-apple/mac2mqtt-for-home-assistant) installieren – dann gibt es pro Mac ein Gerät mit allen Entitäten.
+
+Die Oberfläche ist Deutsch oder Englisch, je nach Systemsprache.
 
 ![Beispiel: Status-Topics mitlesen und Befehle senden](docs/images/mqtt-topics.svg)
 
@@ -32,9 +35,21 @@ Modernisierte Swift-Version von [`mac2mqtt`](https://github.com/bessarabov/mac2m
 
 Ab Version 0.13 sucht die Menüleisten-App selbst nach neuen Versionen: kurz nach dem Start und danach alle 24 Stunden (oder sofort über **Nach Updates suchen …**). Gibt es ein neues Release, fragt sie einmal nach; **Installieren** lädt `Mac2MQTT.zip` von GitHub, ersetzt die App, startet sie neu und bringt den Dienst (`mac2mqttd` und den Now-Playing-Helfer) automatisch auf den neuen Stand. Die installierte Version steht im Menü.
 
-Von 0.12 oder älter einmal von Hand aktualisieren (App ersetzen, starten, **Restart Service**) – danach geht es automatisch.
+Von 0.12 oder älter einmal von Hand aktualisieren (App ersetzen, starten) – danach geht es automatisch. Beim ersten Start von 0.14 zieht eine bestehende Installation aus `~/mac2mqtt` automatisch um (siehe [Konfiguration](#konfiguration)).
 
-## Konfiguration (`~/mac2mqtt/mac2mqtt.yaml`)
+**Betas:** Testversionen erscheinen als *Pre-Release* (z. B. `0.15-beta1`) und werden von der Update-Funktion nicht automatisch angeboten – wer testen möchte, lädt sie von Hand. Eine Beta gilt als älter als die fertige Version (`0.15-beta2` < `0.15`), Tester bekommen die fertige Version also wieder automatisch.
+
+## Konfiguration
+
+Alle Dateien des Dienstes liegen im macOS-Standardordner für App-Daten:
+
+| Datei | Zweck |
+|---|---|
+| `~/Library/Application Support/Mac2MQTT/mac2mqtt.yaml` | Konfiguration (nur für den eigenen Benutzer lesbar, `0600`) |
+| `~/Library/Application Support/Mac2MQTT/mac2mqttd` | Dienst |
+| `~/Library/Application Support/Mac2MQTT/libMac2MQTTNowPlaying.dylib` | Now-Playing-Helfer |
+| `~/Library/LaunchAgents/com.example.mac2mqttd.plist` | LaunchAgent (startet den Dienst bei der Anmeldung) |
+| `~/Library/Logs/mac2mqttd.log` | Log |
 
 ```yaml
 computerName: "my-macbook"
@@ -43,7 +58,6 @@ mqtt:
   host: "192.168.1.10"
   port: 1883
   username: "mac2mqtt"
-  password: "geheim"
   useTLS: false
   keepAliveSeconds: 30
 
@@ -57,12 +71,11 @@ intervals:
   mediaSeconds: 1
 ```
 
-Die Menüleisten-App schreibt diese Datei für dich; von Hand bearbeiten ist nur nötig, wenn du ohne App arbeitest.
+Das **MQTT-Passwort** steht nicht in der Datei, sondern im Anmelde-Schlüsselbund (Eintrag „Mac2MQTT MQTT“, Dienst `Mac2MQTT`, Account `mqtt-password`). Die Menüleisten-App schreibt Datei und Schlüsselbund für dich. Der Eintrag ist für Programme des angemeldeten Benutzers ohne Nachfrage lesbar – sonst würde `mac2mqttd` (nur ad-hoc signiert) nach jedem Update an einer Schlüsselbund-Abfrage hängen, die ein Hintergrunddienst nicht beantworten kann. Ein `password:` in der YAML funktioniert weiterhin (z. B. ohne App), die App verschiebt es beim nächsten Start in den Schlüsselbund.
 
+**Umzug von älteren Versionen:** Liegt noch eine Installation in `~/mac2mqtt`, übernimmt die App beim Start die Konfiguration, verschiebt das Passwort in den Schlüsselbund, installiert den Dienst am neuen Ort, stellt den LaunchAgent um und startet ihn neu. Danach werden `mac2mqttd`, der Helfer und die alte YAML in `~/mac2mqtt` gelöscht; andere Dateien dort bleiben liegen.
 
-![Der Mac als Gerät in Home Assistant (über die HACS-Integration)](docs/images/ha-device-page.png)
-
-*Echter Screenshot aus einer Home-Assistant-Installation (persönliche Daten ersetzt).*
+**Nur eine Instanz:** `mac2mqttd` hält eine Sperre (`mac2mqttd.lock`). Läuft schon ein Dienst – etwa nach einem Update per Kopieren über eine bestehende Installation oder bei einem zusätzlichen Start im Terminal –, beendet sich der zweite sofort mit einem Hinweis im Log.
 
 ## Funktionen
 
@@ -100,57 +113,49 @@ Topic-Schema:
 
 `<base>/<computerName>/status/...` und `<base>/<computerName>/command/...`
 
-## Einfach als .app (Drag & Drop)
+## Selbst bauen
 
-Der einfachste Weg:
+Voraussetzung: Xcode (für den Universal-Build über `swift build --arch arm64 --arch x86_64`).
 
 ```bash
+git clone https://github.com/dr-apple/mac2mqtt
 cd mac2mqtt
 ./build-app.sh
 ```
 
-Danach liegt die App hier:
+Danach liegen `dist/Mac2MQTT.app` (Universal, ad-hoc signiert) und `dist/Mac2MQTT.zip` bereit. Die Versionsnummer kommt aus der Datei `VERSION`.
 
-`dist/Mac2MQTT.app`
-
-Die App dann einfach nach `Programme` ziehen.
-Das Finder-/Remote-Symbol wird dabei automatisch als App-Icon gesetzt.
-
-Beim ersten `Start Service` in der Menu-Bar macht die App alles selbst:
-
-- installiert `mac2mqttd` nach `~/mac2mqtt/`
-- legt `~/mac2mqtt/mac2mqtt.yaml` an (falls nicht vorhanden)
-- erzeugt und startet den `launchd` LaunchAgent
+Releases baut eine **GitHub Action** (`.github/workflows/build.yml`): Sie baut bei jedem Push und Pull Request zur Kontrolle und hängt bei einem veröffentlichten Release `Mac2MQTT.zip` an (der Tag muss zu `VERSION` passen). Die fertige App liegt deshalb nicht mehr im Repo.
 
 ## Build (Entwicklung)
 
 ```bash
-cd mac2mqtt
 swift build -c release
 ```
 
-Binaries liegen danach unter:
+Binaries liegen danach unter `./.build/release/` (`mac2mqttd`, `mac2mqtt-ui`, `libMac2MQTTNowPlaying.dylib`).
 
-- `./.build/release/mac2mqttd`
-- `./.build/release/mac2mqtt-ui`
+## Setup ohne App
 
-## Setup
-
-1. Arbeitsordner anlegen:
+1. Ordner anlegen:
 
 ```bash
-mkdir -p ~/mac2mqtt
+mkdir -p ~/Library/Application\ Support/Mac2MQTT
 ```
 
-2. Daemon und Config kopieren:
+2. Dienst, Helfer und Config kopieren:
 
 ```bash
-cp ./.build/release/mac2mqttd ~/mac2mqtt/
-cp ./mac2mqtt.yaml.example ~/mac2mqtt/mac2mqtt.yaml
-chmod +x ~/mac2mqtt/mac2mqttd
+cp ./.build/release/mac2mqttd ./.build/release/libMac2MQTTNowPlaying.dylib ~/Library/Application\ Support/Mac2MQTT/
+cp ./mac2mqtt.yaml.example ~/Library/Application\ Support/Mac2MQTT/mac2mqtt.yaml
+chmod 600 ~/Library/Application\ Support/Mac2MQTT/mac2mqtt.yaml
 ```
 
-3. `mac2mqtt.yaml` anpassen.
+3. `mac2mqtt.yaml` anpassen. Das Passwort entweder als `password:` eintragen oder in den Schlüsselbund legen:
+
+```bash
+security add-generic-password -A -s Mac2MQTT -a mqtt-password -l "Mac2MQTT MQTT" -w
+```
 
 ## Als Daemon starten (launchd)
 
@@ -177,51 +182,31 @@ launchctl bootout gui/$(id -u)/com.example.mac2mqttd
 ## Testlauf ohne launchd
 
 ```bash
-~/mac2mqtt/mac2mqttd --config ~/mac2mqtt/mac2mqtt.yaml
+~/Library/Application\ Support/Mac2MQTT/mac2mqttd --config ~/Library/Application\ Support/Mac2MQTT/mac2mqtt.yaml
 ```
 
-## Menu-Bar App starten (ohne Bundle)
+Läuft der Dienst schon über launchd, beendet sich der zweite Start mit „Another mac2mqttd instance is already running“.
 
-Die UI verwaltet `launchd` für dich und schreibt Config/Plist automatisch an die richtigen Stellen.
+## Menüleisten-App
 
-```bash
-cd mac2mqtt
-./.build/release/mac2mqtt-ui
+Die App verwaltet `launchd` für dich und schreibt Config und plist an die richtigen Stellen. Im Menü:
+
+- **Einstellungen …** – MQTT, Topics, Intervalle (mit **Abbrechen** / **Speichern**)
+- **Dienst starten / stoppen / neu starten** – Startfehler werden mit Logauszug angezeigt
+- **Logs** – die letzten Zeilen von `mac2mqttd.log` und `mac2mqttd.error.log`
+- **Nach Updates suchen …** und die installierte Version
+
+## Log
+
+`mac2mqttd` schreibt im syslog-Stil mit Zeitstempel und Stufe, durchgehend Englisch:
+
+```text
+2026-12-18T14:03:12.345+01:00 mac2mqttd[1234] <Notice>: Starting mac2mqttd 0.14 (arm64)
+2026-12-18T14:03:12.512+01:00 mac2mqttd[1234] <Notice>: Now Playing helper started (…/libMac2MQTTNowPlaying.dylib)
+2026-12-18T14:03:12.690+01:00 mac2mqttd[1234] <Notice>: Connected to MQTT broker 192.168.1.10:1883
 ```
 
-Dann in der Menu-Bar:
-
-- `Settings` für MQTT-Host, Topics und Poll-Intervalle
-- `Start Service` / `Stop Service` / `Restart Service`
-- `Logs` für stdout/stderr vom Daemon
-
-## Optional: UI als .app Bundle bauen
-
-Wenn du die UI als klickbare App haben willst:
-
-```bash
-mkdir -p Mac2MQTTUI.app/Contents/MacOS
-cp ./.build/release/mac2mqtt-ui Mac2MQTTUI.app/Contents/MacOS/mac2mqtt-ui
-cat > Mac2MQTTUI.app/Contents/Info.plist << 'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key>
-  <string>mac2mqtt-ui</string>
-  <key>CFBundleIdentifier</key>
-  <string>com.example.mac2mqtt-ui</string>
-  <key>CFBundleName</key>
-  <string>Mac2MQTTUI</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>LSUIElement</key>
-  <true/>
-</dict>
-</plist>
-EOF
-open ./Mac2MQTTUI.app
-```
+Stufen: `Debug`, `Info`, `Notice`, `Warning`, `Error`.
 
 ## Home Assistant
 
@@ -251,10 +236,16 @@ data:
 
 | Problem | Lösung |
 |---|---|
-| Keine Topics im Broker | In der Menüleiste **Logs** öffnen – meist falscher Host oder falsche Zugangsdaten. |
+| Keine Topics im Broker | In der Menüleiste **Logs** öffnen – meist falscher Host oder falsche Zugangsdaten (`Error`-Zeilen). |
 | Lautstärke/Medien reagieren nicht | macOS fragt beim ersten Mal nach Automations-/Bedienungshilfen-Rechten – zulassen. |
-| `media_playing` stimmt nicht / Play setzt falsche App fort | Seit macOS 15.4 sperrt Apple „Now Playing“ für fremde Programme. mac2mqttd fragt es deshalb über `/usr/bin/perl` mit `libMac2MQTTNowPlaying.dylib` (liegt neben `mac2mqttd`) ab. In den Logs muss „Now Playing: Helfer gestartet“ stehen. |
-| Dienst startet nach Neustart nicht | `launchctl print gui/$(id -u)/com.example.mac2mqttd` prüfen bzw. in der App erneut **Start Service**. |
+| `media_playing` stimmt nicht / Play setzt falsche App fort | Seit macOS 15.4 sperrt Apple „Now Playing“ für fremde Programme. mac2mqttd fragt es deshalb über `/usr/bin/perl` mit `libMac2MQTTNowPlaying.dylib` ab. Im Log muss „Now Playing helper started“ stehen. |
+| Dienst startet nicht | **Dienst starten** in der App zeigt den Fehler. Sonst `launchctl print gui/$(id -u)/com.example.mac2mqttd` und `~/Library/Logs/mac2mqttd.error.log`. |
+| „Another mac2mqttd instance is already running“ | Es läuft schon ein Dienst; nichts zu tun. Bei Zweifel: `pgrep -fl mac2mqttd`. |
+| App lässt sich nach dem Download nicht öffnen | Die App ist nicht notariell beglaubigt: einmal per Rechtsklick → **Öffnen** starten (oder in Systemeinstellungen → Datenschutz & Sicherheit erlauben). |
+
+## Mitmachen
+
+Pull Requests sind willkommen. Die GitHub Action baut jeden PR als Universal-App; das Ergebnis steht als Artefakt zum Testen bereit.
 
 ## Lizenz
 

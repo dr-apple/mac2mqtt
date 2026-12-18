@@ -1,192 +1,5 @@
 import AppKit
 import Foundation
-import Yams
-
-struct AppConfig: Codable {
-    struct MQTT: Codable {
-        var host: String
-        var port: Int
-        var username: String?
-        var password: String?
-        var useTLS: Bool
-        var keepAliveSeconds: UInt16
-    }
-
-    struct Topics: Codable {
-        var base: String
-    }
-
-    struct Intervals: Codable {
-        var volumeSeconds: TimeInterval
-        var batterySeconds: TimeInterval
-        var displaySeconds: TimeInterval?
-        var mediaSeconds: TimeInterval?
-    }
-
-    var computerName: String
-    var mqtt: MQTT
-    var topics: Topics
-    var intervals: Intervals
-}
-
-enum Paths {
-    static let home = NSHomeDirectory()
-    static let appDir = "\(home)/mac2mqtt"
-    static let daemonPath = "\(appDir)/mac2mqttd"
-    static let nowPlayingLibName = "libMac2MQTTNowPlaying.dylib"
-    static let configPath = "\(appDir)/mac2mqtt.yaml"
-    static let plistPath = "\(home)/Library/LaunchAgents/com.example.mac2mqttd.plist"
-    static let logsPath = "\(home)/Library/Logs/mac2mqttd.log"
-    static let errorsPath = "\(home)/Library/Logs/mac2mqttd.error.log"
-}
-
-@discardableResult
-func run(_ command: String, _ args: [String]) -> (Int32, String) {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: command)
-    process.arguments = args
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    process.standardError = pipe
-    do {
-        try process.run()
-    } catch {
-        return (-1, "Failed to run \(command): \(error.localizedDescription)")
-    }
-    process.waitUntilExit()
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    let output = String(data: data, encoding: .utf8) ?? ""
-    return (process.terminationStatus, output)
-}
-
-func ensureBaseFiles() {
-    _ = run("/bin/mkdir", ["-p", Paths.appDir])
-    _ = run("/bin/mkdir", ["-p", "\(Paths.home)/Library/LaunchAgents"])
-    _ = run("/bin/mkdir", ["-p", "\(Paths.home)/Library/Logs"])
-}
-
-func bundledResourcePath(_ name: String) -> String? {
-    Bundle.main.resourceURL?.appendingPathComponent(name).path
-}
-
-func filesDiffer(_ firstPath: String, _ secondPath: String) -> Bool {
-    guard let first = try? Data(contentsOf: URL(fileURLWithPath: firstPath)),
-          let second = try? Data(contentsOf: URL(fileURLWithPath: secondPath)) else {
-        return true
-    }
-    return first != second
-}
-
-func installBundledRuntimeIfNeeded() -> String? {
-    let fm = FileManager.default
-
-    guard let bundledDaemon = bundledResourcePath("mac2mqttd") else {
-        return "Bundled daemon nicht gefunden. Bitte App neu bauen."
-    }
-
-    do {
-        if !fm.fileExists(atPath: Paths.daemonPath) {
-            try fm.copyItem(atPath: bundledDaemon, toPath: Paths.daemonPath)
-            _ = run("/bin/chmod", ["755", Paths.daemonPath])
-        } else if filesDiffer(bundledDaemon, Paths.daemonPath) {
-            try fm.removeItem(atPath: Paths.daemonPath)
-            try fm.copyItem(atPath: bundledDaemon, toPath: Paths.daemonPath)
-            _ = run("/bin/chmod", ["755", Paths.daemonPath])
-        }
-
-        // Now-Playing-Helfer (wird von mac2mqttd über /usr/bin/perl geladen)
-        if let bundledLib = bundledResourcePath(Paths.nowPlayingLibName), fm.fileExists(atPath: bundledLib) {
-            let target = "\(Paths.appDir)/\(Paths.nowPlayingLibName)"
-            if !fm.fileExists(atPath: target) || filesDiffer(bundledLib, target) {
-                try? fm.removeItem(atPath: target)
-                try fm.copyItem(atPath: bundledLib, toPath: target)
-            }
-        }
-
-        if !fm.fileExists(atPath: Paths.configPath) {
-            if let bundledConfig = bundledResourcePath("mac2mqtt.yaml.example"), fm.fileExists(atPath: bundledConfig) {
-                try fm.copyItem(atPath: bundledConfig, toPath: Paths.configPath)
-            } else {
-                let yaml = try YAMLEncoder().encode(defaultConfig())
-                try yaml.write(toFile: Paths.configPath, atomically: true, encoding: .utf8)
-            }
-        }
-    } catch {
-        return "Runtime-Installation fehlgeschlagen: \(error.localizedDescription)"
-    }
-
-    return nil
-}
-
-func defaultConfig() -> AppConfig {
-    AppConfig(
-        computerName: Host.current().localizedName?.replacingOccurrences(of: " ", with: "-").lowercased() ?? "my-macbook",
-        mqtt: .init(host: "127.0.0.1", port: 1883, username: nil, password: nil, useTLS: false, keepAliveSeconds: 30),
-        topics: .init(base: "mac2mqtt"),
-        intervals: .init(volumeSeconds: 2, batterySeconds: 60, displaySeconds: 5, mediaSeconds: 1)
-    )
-}
-
-func loadConfig() -> AppConfig {
-    let path = Paths.configPath
-    guard FileManager.default.fileExists(atPath: path),
-          let content = try? String(contentsOfFile: path, encoding: .utf8),
-          let cfg = try? YAMLDecoder().decode(AppConfig.self, from: content) else {
-        return defaultConfig()
-    }
-    return cfg
-}
-
-func saveConfig(_ config: AppConfig) -> String? {
-    do {
-        let yaml = try YAMLEncoder().encode(config)
-        try yaml.write(toFile: Paths.configPath, atomically: true, encoding: .utf8)
-        return nil
-    } catch {
-        return "Config konnte nicht gespeichert werden: \(error.localizedDescription)"
-    }
-}
-
-func writeLaunchAgentPlist() -> String? {
-    let content = """
-    <?xml version="1.0" encoding="UTF-8"?>
-    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    <plist version="1.0">
-    <dict>
-        <key>Label</key>
-        <string>com.example.mac2mqttd</string>
-        <key>ProgramArguments</key>
-        <array>
-            <string>\(Paths.daemonPath)</string>
-            <string>--config</string>
-            <string>\(Paths.configPath)</string>
-        </array>
-        <key>WorkingDirectory</key>
-        <string>\(Paths.appDir)</string>
-        <key>RunAtLoad</key>
-        <true/>
-        <key>KeepAlive</key>
-        <true/>
-        <key>StandardOutPath</key>
-        <string>\(Paths.logsPath)</string>
-        <key>StandardErrorPath</key>
-        <string>\(Paths.errorsPath)</string>
-    </dict>
-    </plist>
-    """
-    do {
-        try content.write(toFile: Paths.plistPath, atomically: true, encoding: .utf8)
-        return nil
-    } catch {
-        return "LaunchAgent plist konnte nicht geschrieben werden: \(error.localizedDescription)"
-    }
-}
-
-func serviceState() -> Bool {
-    let uid = String(getuid())
-    let (code, out) = run("/bin/launchctl", ["print", "gui/\(uid)/com.example.mac2mqttd"])
-    return code == 0 && !out.isEmpty
-}
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -201,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ensureBaseFiles()
+        migrateLegacyInstallIfNeeded()
+        secureExistingConfig()
         syncRuntimeIfBundleChanged()
         buildMenu()
         refreshStateTitle()
@@ -214,6 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.refreshStateTitle()
             }
         }
+        // Noch nie eingerichtet: Einstellungen gleich öffnen
+        if !FileManager.default.fileExists(atPath: Paths.plistPath) && readConfigFile(Paths.configPath) == nil {
+            openSettings()
+        }
+    }
+
+    /// Die laufende App noch einmal öffnen (Doppelklick in „Programme“) zeigt die Einstellungen.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return false
     }
 
     private func buildMenu() {
@@ -223,23 +48,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.title = ""
 
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Status: unknown", action: nil, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: tr("Status: unbekannt", "Status: unknown"), action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Start Service", action: #selector(startService), keyEquivalent: "s"))
-        menu.addItem(NSMenuItem(title: "Stop Service", action: #selector(stopService), keyEquivalent: "x"))
-        menu.addItem(NSMenuItem(title: "Restart Service", action: #selector(restartService), keyEquivalent: "r"))
+        menu.addItem(NSMenuItem(title: tr("Dienst starten", "Start Service"), action: #selector(startServiceClicked), keyEquivalent: "s"))
+        menu.addItem(NSMenuItem(title: tr("Dienst stoppen", "Stop Service"), action: #selector(stopServiceClicked), keyEquivalent: "x"))
+        menu.addItem(NSMenuItem(title: tr("Dienst neu starten", "Restart Service"), action: #selector(startServiceClicked), keyEquivalent: "r"))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Settings", action: #selector(openSettings), keyEquivalent: ","))
-        menu.addItem(NSMenuItem(title: "Logs", action: #selector(openLogs), keyEquivalent: "l"))
+        menu.addItem(NSMenuItem(title: tr("Einstellungen …", "Settings …"), action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: tr("Logs", "Logs"), action: #selector(openLogs), keyEquivalent: "l"))
         menu.addItem(.separator())
-        let update = NSMenuItem(title: "Nach Updates suchen …", action: #selector(updateMenuClicked), keyEquivalent: "u")
+        let update = NSMenuItem(title: tr("Nach Updates suchen …", "Check for Updates …"), action: #selector(updateMenuClicked), keyEquivalent: "u")
         menu.addItem(update)
         updateMenuItem = update
         let version = NSMenuItem(title: "Version \(Updater.currentVersion)", action: nil, keyEquivalent: "")
         version.isEnabled = false
         menu.addItem(version)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit", action: #selector(quitApp), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: tr("Beenden", "Quit"), action: #selector(quitApp), keyEquivalent: "q"))
 
         menu.items.forEach { $0.target = self }
         statusItem.menu = menu
@@ -305,64 +130,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshStateTitle() {
-        setStatus(serviceState() ? "running" : "stopped")
+        setStatus(serviceIsRunning() ? tr("läuft", "running") : tr("gestoppt", "stopped"))
     }
 
-    @objc private func startService() {
-        if let installError = installBundledRuntimeIfNeeded() {
-            showAlert("Installationsfehler", installError)
-            return
+    @objc private func startServiceClicked() {
+        if let error = startServiceChecked() {
+            showAlert(tr("Dienst konnte nicht gestartet werden", "The service could not be started"), error, style: .warning)
         }
-        if let err = writeLaunchAgentPlist() {
-            showAlert("Fehler", err)
-            return
-        }
-        let uid = String(getuid())
-        _ = run("/bin/launchctl", ["bootout", "gui/\(uid)/com.example.mac2mqttd"])
-        _ = run("/bin/launchctl", ["bootstrap", "gui/\(uid)", Paths.plistPath])
-        _ = run("/bin/launchctl", ["enable", "gui/\(uid)/com.example.mac2mqttd"])
-        let (_, out) = run("/bin/launchctl", ["kickstart", "-k", "gui/\(uid)/com.example.mac2mqttd"])
-        refreshStateTitle()
-        if !out.isEmpty { print(out) }
-    }
-
-    @objc private func stopService() {
-        let uid = String(getuid())
-        _ = run("/bin/launchctl", ["bootout", "gui/\(uid)/com.example.mac2mqttd"])
         refreshStateTitle()
     }
 
-    @objc private func restartService() {
+    @objc private func stopServiceClicked() {
         stopService()
-        startService()
+        refreshStateTitle()
     }
 
     @objc private func openSettings() {
-        let cfg = loadConfig()
-        let vc = SettingsViewController(config: cfg) { [weak self] newConfig in
-            if let error = saveConfig(newConfig) {
-                self?.showAlert("Fehler", error)
-                return
-            }
-            self?.showAlert("Gespeichert", "Konfiguration wurde gespeichert.")
+        if let window = settingsWindow, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
         }
+        let cfg = loadConfig()
+        let vc = SettingsViewController(config: cfg, onSave: { [weak self] newConfig in
+            self?.saveSettings(newConfig)
+        }, onCancel: { [weak self] in
+            self?.settingsWindow?.close()
+        })
         let window = NSWindow(contentViewController: vc)
-        window.title = "mac2mqtt Settings"
-        window.setContentSize(NSSize(width: 540, height: 420))
+        window.title = tr("Mac2MQTT Einstellungen", "Mac2MQTT Settings")
+        window.setContentSize(NSSize(width: 540, height: 470))
         window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
         window.center()
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         settingsWindow = window
+    }
+
+    private func saveSettings(_ config: AppConfig) {
+        if let error = saveConfig(config) {
+            showAlert(tr("Fehler", "Error"), error, style: .warning)
+            return
+        }
+        settingsWindow?.close()
+        let running = serviceIsRunning()
+        let alert = NSAlert()
+        alert.messageText = tr("Einstellungen gespeichert", "Settings saved")
+        alert.informativeText = running
+            ? tr("Dienst jetzt neu starten, damit die Änderungen gelten?", "Restart the service now so the changes take effect?")
+            : tr("Der Dienst läuft noch nicht. Jetzt starten? Er startet danach bei jeder Anmeldung automatisch.",
+                 "The service is not running yet. Start it now? It will then start automatically at every login.")
+        alert.addButton(withTitle: running ? tr("Neu starten", "Restart") : tr("Dienst starten", "Start Service"))
+        alert.addButton(withTitle: tr("Später", "Later"))
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            startServiceClicked()
+        }
     }
 
     @objc private func openLogs() {
         let vc = LogsViewController()
         let window = NSWindow(contentViewController: vc)
-        window.title = "mac2mqtt Logs"
+        window.title = tr("Mac2MQTT Logs", "Mac2MQTT Logs")
         window.setContentSize(NSSize(width: 820, height: 500))
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.isReleasedWhenClosed = false
         window.center()
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         logsWindow = window
     }
 
@@ -384,12 +220,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let release = try await Updater.fetchLatest()
                 guard Updater.isNewer(release.version, than: Updater.currentVersion) else {
                     availableRelease = nil
-                    updateMenuItem?.title = "Nach Updates suchen …"
-                    if interactive { showAlert("Kein Update", "Mac2MQTT \(Updater.currentVersion) ist aktuell.") }
+                    updateMenuItem?.title = tr("Nach Updates suchen …", "Check for Updates …")
+                    if interactive {
+                        showAlert(tr("Kein Update", "No update"),
+                                  tr("Mac2MQTT \(Updater.currentVersion) ist aktuell.", "Mac2MQTT \(Updater.currentVersion) is up to date."))
+                    }
                     return
                 }
                 availableRelease = release
-                updateMenuItem?.title = "Update auf \(release.version) installieren …"
+                updateMenuItem?.title = tr("Update auf \(release.version) installieren …", "Install update \(release.version) …")
                 // Automatisch nur einmal pro Version nachfragen
                 let key = "updateAskedVersion"
                 if interactive || UserDefaults.standard.string(forKey: key) != release.version {
@@ -397,27 +236,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     askToInstall(release)
                 }
             } catch {
-                if interactive { showAlert("Update-Prüfung fehlgeschlagen", error.localizedDescription) }
+                if interactive {
+                    showAlert(tr("Update-Prüfung fehlgeschlagen", "Update check failed"), error.localizedDescription, style: .warning)
+                }
             }
         }
     }
 
     private func askToInstall(_ release: ReleaseInfo) {
         let alert = NSAlert()
-        alert.messageText = "Mac2MQTT \(release.version) ist verfügbar"
+        alert.messageText = tr("Mac2MQTT \(release.version) ist verfügbar", "Mac2MQTT \(release.version) is available")
         let notes = release.notes.count > 900 ? String(release.notes.prefix(900)) + " …" : release.notes
-        alert.informativeText = "Installiert: \(Updater.currentVersion)\n\n\(notes)\n\nDie App wird ersetzt und neu gestartet, der Dienst danach automatisch aktualisiert."
-        alert.addButton(withTitle: "Installieren")
-        alert.addButton(withTitle: "Später")
-        alert.addButton(withTitle: "Release ansehen")
+        alert.informativeText = tr("Installiert: ", "Installed: ") + "\(Updater.currentVersion)\n\n\(notes)\n\n"
+            + tr("Die App wird ersetzt und neu gestartet, der Dienst danach automatisch aktualisiert.",
+                 "The app is replaced and relaunched; the service is updated automatically afterwards.")
+        alert.addButton(withTitle: tr("Installieren", "Install"))
+        alert.addButton(withTitle: tr("Später", "Later"))
+        alert.addButton(withTitle: tr("Release ansehen", "View Release"))
         NSApp.activate(ignoringOtherApps: true)
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            updateMenuItem?.title = "Update wird installiert …"
+            updateMenuItem?.title = tr("Update wird installiert …", "Installing update …")
             Task { @MainActor in
                 do { try await Updater.install(release) } catch {
-                    updateMenuItem?.title = "Update auf \(release.version) installieren …"
-                    showAlert("Update fehlgeschlagen", error.localizedDescription)
+                    updateMenuItem?.title = tr("Update auf \(release.version) installieren …", "Install update \(release.version) …")
+                    showAlert(tr("Update fehlgeschlagen", "Update failed"), error.localizedDescription, style: .warning)
                 }
             }
         case .alertThirdButtonReturn:
@@ -431,11 +274,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 
-    private func showAlert(_ title: String, _ message: String) {
+    private func showAlert(_ title: String, _ message: String, style: NSAlert.Style = .informational) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        alert.alertStyle = .informational
+        alert.alertStyle = style
+        NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
 }
@@ -443,22 +287,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class SettingsViewController: NSViewController {
     private var config: AppConfig
     private let onSave: (AppConfig) -> Void
+    private let onCancel: () -> Void
 
     private let computerName = NSTextField()
     private let mqttHost = NSTextField()
     private let mqttPort = NSTextField()
     private let mqttUser = NSTextField()
     private let mqttPass = NSSecureTextField()
-    private let mqttTls = NSButton(checkboxWithTitle: "MQTT TLS aktivieren", target: nil, action: nil)
+    private let mqttTls = NSButton(checkboxWithTitle: tr("MQTT über TLS", "Use TLS for MQTT"), target: nil, action: nil)
     private let topicBase = NSTextField()
     private let volumeInterval = NSTextField()
     private let batteryInterval = NSTextField()
     private let displayInterval = NSTextField()
     private let mediaInterval = NSTextField()
 
-    init(config: AppConfig, onSave: @escaping (AppConfig) -> Void) {
+    init(config: AppConfig, onSave: @escaping (AppConfig) -> Void, onCancel: @escaping () -> Void) {
         self.config = config
         self.onSave = onSave
+        self.onCancel = onCancel
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -472,16 +318,16 @@ final class SettingsViewController: NSViewController {
         view = root
 
         let grid = NSGridView(views: [
-            [label("Computer Name"), computerName],
+            [label(tr("Computername", "Computer name")), computerName],
             [label("MQTT Host"), mqttHost],
             [label("MQTT Port"), mqttPort],
-            [label("MQTT User"), mqttUser],
-            [label("MQTT Password"), mqttPass],
-            [label("Topic Base"), topicBase],
-            [label("Volume Intervall (s)"), volumeInterval],
-            [label("Battery Intervall (s)"), batteryInterval],
-            [label("Display Intervall (s)"), displayInterval],
-            [label("Media Intervall (s)"), mediaInterval]
+            [label(tr("MQTT Benutzer", "MQTT user")), mqttUser],
+            [label(tr("MQTT Passwort", "MQTT password")), mqttPass],
+            [label(tr("Basis-Topic", "Topic base")), topicBase],
+            [label(tr("Lautstärke-Intervall (s)", "Volume interval (s)")), volumeInterval],
+            [label(tr("Akku-Intervall (s)", "Battery interval (s)")), batteryInterval],
+            [label(tr("Monitor-Intervall (s)", "Display interval (s)")), displayInterval],
+            [label(tr("Medien-Intervall (s)", "Media interval (s)")), mediaInterval]
         ])
         grid.translatesAutoresizingMaskIntoConstraints = false
         grid.rowSpacing = 10
@@ -489,14 +335,27 @@ final class SettingsViewController: NSViewController {
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 1).xPlacement = .fill
 
-        let saveButton = NSButton(title: "Speichern", target: self, action: #selector(saveTapped))
+        let hint = NSTextField(wrappingLabelWithString: tr("Das Passwort wird im Schlüsselbund gespeichert, nicht in der Konfigurationsdatei.",
+                                                           "The password is stored in the keychain, not in the configuration file."))
+        hint.font = .systemFont(ofSize: 11)
+        hint.textColor = .secondaryLabelColor
+        hint.translatesAutoresizingMaskIntoConstraints = false
+
+        let saveButton = NSButton(title: tr("Speichern", "Save"), target: self, action: #selector(saveTapped))
         saveButton.bezelStyle = .rounded
+        saveButton.keyEquivalent = "\r"
         saveButton.translatesAutoresizingMaskIntoConstraints = false
+        let cancelButton = NSButton(title: tr("Abbrechen", "Cancel"), target: self, action: #selector(cancelTapped))
+        cancelButton.bezelStyle = .rounded
+        cancelButton.keyEquivalent = "\u{1b}"
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
         mqttTls.translatesAutoresizingMaskIntoConstraints = false
 
         root.addSubview(grid)
         root.addSubview(mqttTls)
+        root.addSubview(hint)
         root.addSubview(saveButton)
+        root.addSubview(cancelButton)
 
         NSLayoutConstraint.activate([
             grid.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
@@ -506,8 +365,15 @@ final class SettingsViewController: NSViewController {
             mqttTls.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: 16),
             mqttTls.leadingAnchor.constraint(equalTo: grid.leadingAnchor),
 
-            saveButton.topAnchor.constraint(equalTo: mqttTls.bottomAnchor, constant: 20),
-            saveButton.trailingAnchor.constraint(equalTo: grid.trailingAnchor)
+            hint.topAnchor.constraint(equalTo: mqttTls.bottomAnchor, constant: 10),
+            hint.leadingAnchor.constraint(equalTo: grid.leadingAnchor),
+            hint.trailingAnchor.constraint(equalTo: grid.trailingAnchor),
+
+            saveButton.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 18),
+            saveButton.trailingAnchor.constraint(equalTo: grid.trailingAnchor),
+            saveButton.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -16),
+            cancelButton.centerYAnchor.constraint(equalTo: saveButton.centerYAnchor),
+            cancelButton.trailingAnchor.constraint(equalTo: saveButton.leadingAnchor, constant: -10)
         ])
 
         fillValues()
@@ -531,7 +397,10 @@ final class SettingsViewController: NSViewController {
         displayInterval.stringValue = String(Int(config.intervals.displaySeconds ?? 5))
         mediaInterval.stringValue = String(Int(config.intervals.mediaSeconds ?? 1))
         mqttTls.state = config.mqtt.useTLS ? .on : .off
+    }
 
+    @objc private func cancelTapped() {
+        onCancel()
     }
 
     @objc private func saveTapped() {
@@ -592,9 +461,10 @@ final class LogsViewController: NSViewController {
     }
 
     private func refresh() {
-        let out = (try? String(contentsOfFile: Paths.logsPath, encoding: .utf8)) ?? "(no stdout log yet)\n"
-        let err = (try? String(contentsOfFile: Paths.errorsPath, encoding: .utf8)) ?? "(no stderr log yet)\n"
-        textView.string = "=== stdout ===\n\(out)\n\n=== stderr ===\n\(err)"
+        let out = lastLogLines(Paths.logsPath, 400)
+        let err = lastLogLines(Paths.errorsPath, 100)
+        textView.string = "=== \(Paths.logsPath) ===\n\(out.isEmpty ? "(empty)" : out)\n\n=== \(Paths.errorsPath) ===\n\(err.isEmpty ? "(empty)" : err)"
+        textView.scrollToEndOfDocument(nil)
     }
 }
 

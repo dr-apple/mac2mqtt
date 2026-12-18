@@ -17,10 +17,10 @@ enum UpdateError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noZip: return "Im Release fehlt Mac2MQTT.zip."
-        case .badResponse(let code): return "GitHub antwortet mit Status \(code)."
-        case .invalidBundle(let why): return "Heruntergeladene App ist ungültig: \(why)"
-        case .installFailed(let why): return "Installation fehlgeschlagen: \(why)"
+        case .noZip: return tr("Im Release fehlt Mac2MQTT.zip.", "The release has no Mac2MQTT.zip.")
+        case .badResponse(let code): return tr("GitHub antwortet mit Status \(code).", "GitHub answered with status \(code).")
+        case .invalidBundle(let why): return tr("Heruntergeladene App ist ungültig: ", "Downloaded app is invalid: ") + why
+        case .installFailed(let why): return tr("Installation fehlgeschlagen: ", "Installation failed: ") + why
         }
     }
 }
@@ -37,18 +37,27 @@ enum Updater {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }
 
-    /// "0.13" > "0.12", "0.12.1" > "0.12"; ein führendes "v" wird ignoriert.
+    /// "0.13" > "0.12", "0.12.1" > "0.12", "0.14" > "0.14-beta2" > "0.14-beta1"; ein führendes "v" wird ignoriert.
+    /// Eine Version mit Zusatz (-beta, -rc …) ist älter als dieselbe Version ohne Zusatz.
     static func isNewer(_ candidate: String, than current: String) -> Bool {
-        func parts(_ v: String) -> [Int] {
-            v.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
-                .split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        func split(_ v: String) -> ([Int], String?) {
+            let t = v.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+            let main = t.prefix(while: { $0.isNumber || $0 == "." })
+            var rest = String(t.dropFirst(main.count))
+            while rest.hasPrefix("-") || rest.hasPrefix(".") || rest.hasPrefix("+") { rest.removeFirst() }
+            return (main.split(separator: ".").map { Int($0) ?? 0 }, rest.isEmpty ? nil : rest.lowercased())
         }
-        let a = parts(candidate), b = parts(current)
+        let (a, aPre) = split(candidate), (b, bPre) = split(current)
         for i in 0..<max(a.count, b.count) {
             let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
             if x != y { return x > y }
         }
-        return false
+        switch (aPre, bPre) {
+        case (nil, nil): return false
+        case (nil, _): return true          // fertige Version > Beta
+        case (_, nil): return false
+        case let (x?, y?): return x.compare(y, options: .numeric) == .orderedDescending
+        }
     }
 
     static func fetchLatest() async throws -> ReleaseInfo {
@@ -139,7 +148,8 @@ enum Updater {
 }
 
 /// Nach einem Update (oder wenn die App von Hand ersetzt wurde): Dienst und Helfer aus dem Bundle
-/// installieren und den Dienst neu starten – aber nur, wenn er schon eingerichtet ist.
+/// installieren, LaunchAgent auf den aktuellen Stand bringen und den Dienst neu starten – aber nur,
+/// wenn er schon eingerichtet ist.
 @MainActor
 func syncRuntimeIfBundleChanged() {
     let fm = FileManager.default
@@ -147,11 +157,16 @@ func syncRuntimeIfBundleChanged() {
           let bundledDaemon = bundledResourcePath("mac2mqttd"), fm.fileExists(atPath: bundledDaemon) else { return }
     var changed = filesDiffer(bundledDaemon, Paths.daemonPath)
     if let lib = bundledResourcePath(Paths.nowPlayingLibName), fm.fileExists(atPath: lib) {
-        changed = changed || filesDiffer(lib, "\(Paths.appDir)/\(Paths.nowPlayingLibName)")
+        changed = changed || filesDiffer(lib, Paths.nowPlayingLibPath)
     }
+    // Ältere LaunchAgents zeigen auf ~/mac2mqtt oder starten endlos neu (KeepAlive true)
+    let plist = (try? String(contentsOfFile: Paths.plistPath, encoding: .utf8)) ?? ""
+    changed = changed || !plist.contains(Paths.daemonPath) || !plist.contains("SuccessfulExit")
     guard changed else { return }
-    if installBundledRuntimeIfNeeded() == nil {
-        let uid = String(getuid())
-        _ = run("/bin/launchctl", ["kickstart", "-k", "gui/\(uid)/com.example.mac2mqttd"])
+    if serviceIsLoaded() {
+        _ = startServiceChecked()          // Dateien + plist aktualisieren und neu starten
+    } else {
+        _ = installBundledRuntimeIfNeeded()   // vom Benutzer gestoppt: nur aktualisieren, nicht starten
+        _ = writeLaunchAgentPlist()
     }
 }
