@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ensureBaseFiles()
-        migrateLegacyInstallIfNeeded()
+        let migrated = migrateLegacyInstallIfNeeded()
         secureExistingConfig()
         syncRuntimeIfBundleChanged()
         buildMenu()
@@ -28,6 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 self?.refreshStateTitle()
             }
+        }
+        if migrated {
+            // Der Dienst liegt jetzt an einem neuen Ort: macOS fragt einmal neu nach dem lokalen Netzwerk.
+            showAlert(tr("Mac2MQTT ist umgezogen", "Mac2MQTT has moved"),
+                      tr("Einstellungen und Dienst liegen jetzt in ~/Library/Application Support/Mac2MQTT, das Passwort im Schlüsselbund.\n\nmacOS fragt gleich, ob „mac2mqttd“ Geräte im lokalen Netzwerk finden darf – bitte „Erlauben“ wählen, sonst erreicht der Dienst den MQTT-Broker nicht. (Nachträglich: Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk.)",
+                         "Settings and service now live in ~/Library/Application Support/Mac2MQTT, the password in the keychain.\n\nmacOS will ask whether “mac2mqttd” may find devices on your local network – please choose “Allow”, otherwise the service cannot reach the MQTT broker. (Later: System Settings → Privacy & Security → Local Network.)"))
         }
         // Noch nie eingerichtet: Einstellungen gleich öffnen
         if !FileManager.default.fileExists(atPath: Paths.plistPath) && readConfigFile(Paths.configPath) == nil {

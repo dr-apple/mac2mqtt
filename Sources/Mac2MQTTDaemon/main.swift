@@ -763,6 +763,7 @@ final class Daemon: NSObject, CocoaMQTTDelegate, @unchecked Sendable {
     private let config: AppConfig
     private let mqtt: CocoaMQTT
     private let workQueue = DispatchQueue(label: "com.example.mac2mqttd.status", qos: .utility)
+    private var localNetworkHintLogged = false
     private let commandQueue = DispatchQueue(label: "com.example.mac2mqttd.commands", qos: .userInitiated)
     private let nowPlaying = NowPlayingMonitor()
     private var lockedState = isSessionLocked()
@@ -1126,6 +1127,10 @@ final class Daemon: NSObject, CocoaMQTTDelegate, @unchecked Sendable {
     func mqttDidReceivePong(_ mqtt: CocoaMQTT) {}
     func mqttDidDisconnect(_ mqtt: CocoaMQTT, withError err: Error?) {
         log(.warning, "Disconnected from MQTT broker: \(err?.localizedDescription ?? "no error")")
+        if let text = err?.localizedDescription, text.localizedCaseInsensitiveContains("no route to host"), !localNetworkHintLogged {
+            localNetworkHintLogged = true
+            log(.warning, "If the broker is reachable from Terminal, macOS is probably blocking local network access: allow mac2mqttd in System Settings > Privacy & Security > Local Network")
+        }
         cancelPolling()
     }
     func mqtt(_ mqtt: CocoaMQTT, didStateChangeTo state: CocoaMQTTConnState) {}

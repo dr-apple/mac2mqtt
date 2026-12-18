@@ -206,6 +206,7 @@ data:
 | Volume/media don't react | macOS asks for Automation/Accessibility permissions the first time – allow them. |
 | `media_playing` is wrong / play resumes the wrong app | Since macOS 15.4 Apple blocks “Now Playing” for third-party processes. mac2mqttd therefore queries it through `/usr/bin/perl` with `libMac2MQTTNowPlaying.dylib`. The log must show “Now Playing helper started”. |
 | Service doesn't start | **Start Service** in the app shows the error. Otherwise check `launchctl print gui/$(id -u)/com.example.mac2mqttd` and `~/Library/Logs/mac2mqttd.error.log`. |
+| Log shows “No route to host” although the broker is reachable | macOS is blocking local network access: System Settings → Privacy & Security → **Local Network** → enable `mac2mqttd`. macOS asks for this once whenever the service lives in a new place (e.g. after moving to 0.14). |
 | “Another mac2mqttd instance is already running” | A service is already running; nothing to do. If in doubt: `pgrep -fl mac2mqttd`. |
 | The app won't open after downloading | The app is not notarized: open it once via right-click → **Open** (or allow it in System Settings → Privacy & Security). |
 

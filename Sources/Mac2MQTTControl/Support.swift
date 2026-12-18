@@ -311,16 +311,18 @@ func stopService() {
 /// Konfiguration übernehmen (Passwort in den Schlüsselbund), Dienst aus dem Bundle installieren,
 /// LaunchAgent auf die neuen Pfade umstellen und neu starten, alte Programmdateien entfernen.
 /// Andere Dateien in ~/mac2mqtt (z. B. eigene Sicherungen) bleiben liegen.
+/// Gibt true zurück, wenn umgezogen wurde.
 @MainActor
-func migrateLegacyInstallIfNeeded() {
+@discardableResult
+func migrateLegacyInstallIfNeeded() -> Bool {
     let fm = FileManager.default
     let legacyConfig = "\(Paths.legacyDir)/mac2mqtt.yaml"
-    guard fm.fileExists(atPath: legacyConfig), !fm.fileExists(atPath: Paths.configPath) else { return }
+    guard fm.fileExists(atPath: legacyConfig), !fm.fileExists(atPath: Paths.configPath) else { return false }
     ensureBaseFiles()
     do {
         try fm.copyItem(atPath: legacyConfig, toPath: Paths.configPath)
     } catch {
-        return
+        return false
     }
     secureExistingConfig()
     if serviceIsLoaded() {
@@ -335,4 +337,5 @@ func migrateLegacyInstallIfNeeded() {
     if let rest = try? fm.contentsOfDirectory(atPath: Paths.legacyDir), rest.filter({ $0 != ".DS_Store" }).isEmpty {
         try? fm.removeItem(atPath: Paths.legacyDir)
     }
+    return true
 }
